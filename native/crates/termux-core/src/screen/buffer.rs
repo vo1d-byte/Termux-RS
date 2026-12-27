@@ -18,6 +18,8 @@ use crate::wcwidth;
 
 /// The bitmap number start for the image map keys.
 pub const TERMINAL_BITMAP_NUM_START: i32 = 0;
+/// The most memory the images of one screen buffer may take.
+const MAX_TOTAL_BITMAP_BYTES: usize = 192 * 1024 * 1024;
 /// The bitmap number end for the image map keys.
 pub const TERMINAL_BITMAP_NUM_END: i32 = i32::MAX;
 
@@ -35,6 +37,8 @@ pub struct TerminalBuffer {
     /// The map from bitmap number to the [`TerminalImage`] loaded in the
     /// terminal.
     bitmaps: HashMap<i32, TerminalImage>,
+    /// The numbers of `bitmaps`, oldest first.
+    bitmap_order: Vec<i32>,
     /// The time since the last garbage collection of loaded images.
     bitmaps_last_gc: Instant,
     /// Bumped whenever the set of loaded images changes, so embedders can
@@ -78,6 +82,7 @@ impl TerminalBuffer {
             active_transcript_rows: 0,
             screen_first_row: 0,
             bitmaps: HashMap::new(),
+            bitmap_order: Vec::new(),
             bitmaps_last_gc: Instant::now(),
             bitmaps_generation: 0,
             screen_generation: 1,
@@ -958,6 +963,45 @@ impl TerminalBuffer {
         }
     }
 
+    /// Stores an image, and drops the oldest ones if all of them take too much memory.
+    fn insert_terminal_bitmap(&mut self, bitmap_num: i32, image: TerminalImage) {
+        self.bitmaps.insert(bitmap_num, image);
+        self.bitmap_order.retain(|&num| num != bitmap_num);
+        self.bitmap_order.push(bitmap_num);
+
+        let size = |bitmaps: &HashMap<i32, TerminalImage>| -> usize {
+            bitmaps.values().map(|image| image.pixels.len()).sum()
+        };
+        let mut total = size(&self.bitmaps);
+        if total <= MAX_TOTAL_BITMAP_BYTES {
+            return;
+        }
+        let mut evicted = Vec::new();
+        for &num in &self.bitmap_order {
+            if total <= MAX_TOTAL_BITMAP_BYTES || num == bitmap_num {
+                break;
+            }
+            if let Some(old) = self.bitmaps.remove(&num) {
+                total -= old.pixels.len();
+                evicted.push(num);
+            }
+        }
+        let bitmaps = &self.bitmaps;
+        self.bitmap_order.retain(|num| bitmaps.contains_key(num));
+        // Numbers are used again, so no cell may keep pointing at a dropped image.
+        for line in self.lines.iter_mut().flatten() {
+            if line.has_terminal_bitmap {
+                for column in 0..self.columns {
+                    let num = text_style::get_terminal_bitmap_num(line.get_style(column));
+                    if evicted.contains(&num) {
+                        line.set_style(column, text_style::NORMAL);
+                    }
+                }
+            }
+        }
+        self.bitmaps_generation += 1;
+    }
+
     /// Garbage-collects images that are no longer referenced by any cell.
     pub fn do_terminal_bitmaps_gc(&mut self, time_delta_ms: u64) {
         if self.bitmaps.is_empty()
@@ -1030,7 +1074,7 @@ impl TerminalBuffer {
         };
         let scroll_lines = image.scroll_lines;
 
-        self.bitmaps.insert(bitmap_num, image);
+        self.insert_terminal_bitmap(bitmap_num, image);
         self.bitmaps_generation += 1;
         self.do_terminal_bitmaps_gc(30000);
         scroll_lines
@@ -1151,7 +1195,7 @@ impl TerminalBuffer {
         image.cursor_delta = (image.scroll_lines, (width + cell_w - 1) / cell_w);
         let cursor_delta = image.cursor_delta;
 
-        self.bitmaps.insert(bitmap_num, image);
+        self.insert_terminal_bitmap(bitmap_num, image);
         self.bitmaps_generation += 1;
         self.do_terminal_bitmaps_gc(30000);
         cursor_delta
