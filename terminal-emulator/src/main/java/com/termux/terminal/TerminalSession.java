@@ -321,7 +321,12 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             int bytesRead;
             boolean changed = false;
             while ((bytesRead = JNI.sessionReadAvailableBuffer(handle, mReceiveBuffer, mReceiveBuffer.capacity())) > 0) {
-                mEmulator.append(mReceiveBuffer, bytesRead);
+                try {
+                    mEmulator.append(mReceiveBuffer, bytesRead);
+                } catch (RuntimeException e) {
+                    // Losing one chunk of output is better than losing every session
+                    Logger.logStackTraceWithMessage(mClient, LOG_TAG, "Error processing terminal output", e);
+                }
                 changed = true;
             }
             if (changed) notifyScreenUpdate();

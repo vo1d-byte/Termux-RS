@@ -210,6 +210,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         // Load Termux app SharedProperties from disk
         mProperties = TermuxAppSharedProperties.getProperties();
+        com.termux.terminal.TerminalEmulator.sClipboardWriteAllowed = !mProperties.isTerminalClipboardWriteDisabled();
         reloadProperties();
 
         setActivityTheme();
@@ -452,6 +453,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     private void reloadProperties() {
         mProperties.loadTermuxPropertiesFromDisk();
+        com.termux.terminal.TerminalEmulator.sClipboardWriteAllowed = !mProperties.isTerminalClipboardWriteDisabled();
 
         if (mTermuxTerminalViewClient != null)
             mTermuxTerminalViewClient.onReloadProperties();

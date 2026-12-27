@@ -185,7 +185,8 @@ pub(crate) fn with_emulator<T>(
     let entry = lookup_emulator(handle)?;
     let mut guard = entry
         .lock()
-        .map_err(|_| format!("the lock of emulator {handle} is poisoned"))?;
+        // One bad sequence must not disable the terminal for good.
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     Ok(f(&mut guard))
 }
 

@@ -196,7 +196,10 @@ impl TerminalEmulator {
                     let b = if end_of_input {
                         ';'
                     } else {
-                        text_parameter.chars().nth(i).unwrap_or(';')
+                        text_parameter
+                            .as_bytes()
+                            .get(i)
+                            .map_or(';', |&byte| byte as char)
                     };
                     if b == ';' {
                         if parsing_pair_start < 0 {
@@ -238,7 +241,10 @@ impl TerminalEmulator {
                 let mut char_index = 0usize;
                 loop {
                     let end_of_input = char_index == text_parameter.len();
-                    let b = text_parameter.chars().nth(char_index);
+                    let b = text_parameter
+                        .as_bytes()
+                        .get(char_index)
+                        .map(|&byte| byte as char);
                     if end_of_input || b == Some(';') {
                         let color_spec =
                             &text_parameter[last_semi_index..char_index.min(text_parameter.len())];
@@ -299,7 +305,10 @@ impl TerminalEmulator {
                     let mut char_index = 0usize;
                     loop {
                         let end_of_input = char_index == text_parameter.len();
-                        let b = text_parameter.chars().nth(char_index);
+                        let b = text_parameter
+                            .as_bytes()
+                            .get(char_index)
+                            .map(|&byte| byte as char);
                         if end_of_input || b == Some(';') {
                             let value_str =
                                 &text_parameter[last_index..char_index.min(text_parameter.len())];

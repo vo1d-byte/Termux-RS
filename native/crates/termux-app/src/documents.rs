@@ -123,6 +123,10 @@ pub fn search(
 pub fn create(parent: &str, name: &str, is_directory: bool) -> (String, bool) {
     let path_of = |name: &str| paths::file_path(&format!("{parent}/{name}"));
     let mut path = path_of(name);
+    // The name comes from another app and must stay inside the parent.
+    if matches!(name, "" | "." | "..") || name.contains('/') {
+        return (path.to_string_lossy().into_owned(), false);
+    }
     let mut number = 2;
     while paths::exists(&path) {
         path = path_of(&format!("{name} ({number})"));

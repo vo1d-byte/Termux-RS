@@ -1334,6 +1334,21 @@ fn resize_bitmap_constrained(
 ///
 /// The Java `inSampleSize` subsampling is a pure memory optimization and is
 /// skipped; the returned pixels are equivalent.
+/// Largest width or height of an image, in pixels.
+const MAX_IMAGE_SIDE: u32 = 4096;
+
+fn load_limited(bytes: &[u8]) -> Option<image::RgbaImage> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_SIDE);
+    limits.max_image_height = Some(MAX_IMAGE_SIDE);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
+    Some(reader.decode().ok()?.to_rgba8())
+}
+
 fn decode_image_bytes(
     image: &[u8],
     width: i32,
@@ -1345,12 +1360,12 @@ fn decode_image_bytes(
 
     if height <= 0 && width <= 0 {
         // Create the bitmap from the image without scaling.
-        let rgba = image::load_from_memory(image).ok()?.to_rgba8();
+        let rgba = load_limited(image)?;
         let (w, h) = rgba.dimensions();
         return Some((rgba.into_raw(), w as i32, h as i32));
     }
 
-    let rgba = image::load_from_memory(image).ok()?.to_rgba8();
+    let rgba = load_limited(image)?;
     let (image_width, image_height) = rgba.dimensions();
     let (image_width_i, image_height_i) = (image_width as i32, image_height as i32);
 
@@ -1393,6 +1408,11 @@ fn decode_image_bytes(
     if new_width < 1 || new_height < 1 {
         // Java's `Bitmap.createScaledBitmap()` throws on non-positive
         // dimensions and the image is ignored.
+        return None;
+    }
+
+    // The sizes come from terminal output. Check them before allocating.
+    if new_width as u32 > MAX_IMAGE_SIDE || new_height as u32 > MAX_IMAGE_SIDE {
         return None;
     }
 
