@@ -30,3 +30,12 @@ fn color_commands_with_multibyte_text() {
         .enter_string("\u{1b}]104;漢;1\u{7}")
         .enter_string("\u{1b}]4;1;漢;2;?\u{7}");
 }
+
+#[test]
+fn many_large_images_stay_within_the_memory_budget() {
+    let image = "\u{1b}]1337;File=inline=1;width=800px;height=4096px;preserveAspectRatio=0:iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=\u{7}\r\n";
+    let mut terminal = TerminalTestCase::with_terminal_sized(80, 24);
+    for _ in 0..40 {
+        terminal.enter_string(image);
+    }
+}
