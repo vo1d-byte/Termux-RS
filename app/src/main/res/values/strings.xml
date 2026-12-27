@@ -255,4 +255,5 @@
     <!-- Donate Preference -->
     <string name="donate_preference_title">Donate</string>
 
+    <string name="title_confirm_open_url">Open this shared link with termux-url-opener?</string>
 </resources>

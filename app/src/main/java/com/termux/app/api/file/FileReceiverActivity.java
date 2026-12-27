@@ -84,7 +84,7 @@ public class FileReceiverActivity extends AppCompatActivity {
                 handleContentUri(sharedUri, sharedTitle);
             } else if (sharedText != null) {
                 if (isSharedTextAnUrl(sharedText)) {
-                    handleUrlAndFinish(sharedText);
+                    confirmAndHandleUrl(sharedText);
                 } else {
                     String subject = IntentUtils.getStringExtraIfSet(intent, Intent.EXTRA_SUBJECT, null);
                     if (subject == null) subject = sharedTitle;
@@ -241,6 +241,17 @@ public class FileReceiverActivity extends AppCompatActivity {
             Logger.logStackTraceWithMessage(LOG_TAG, "Error saving file", e);
             return null;
         }
+    }
+
+    /** Any app can share a link to us, so ask before a script gets it. */
+    private void confirmAndHandleUrl(final String url) {
+        new android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.title_confirm_open_url)
+            .setMessage(url)
+            .setPositiveButton(android.R.string.ok, (dialog, which) -> handleUrlAndFinish(url))
+            .setNegativeButton(android.R.string.cancel, (dialog, which) -> finish())
+            .setOnCancelListener(dialog -> finish())
+            .show();
     }
 
     void handleUrlAndFinish(final String url) {

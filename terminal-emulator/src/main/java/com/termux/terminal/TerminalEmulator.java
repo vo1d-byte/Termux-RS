@@ -17,6 +17,9 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class TerminalEmulator implements AutoCloseable {
 
+    /** Whether programs may set the clipboard (OSC 52). Copying selected text is not affected. */
+    public static volatile boolean sClipboardWriteAllowed = true;
+
     /**
      * Button codes to be used when calling {@link #sendMouseEvent(int, int, int, boolean)}.
      */
@@ -379,7 +382,7 @@ public final class TerminalEmulator implements AutoCloseable {
         if ((flags & JNI.EVENT_FLAG_HAS_CLIPBOARD) != 0) {
             String clipboardText;
             while ((clipboardText = JNI.emulatorDrainClipboard(handle)) != null) {
-                mSession.onCopyTextToClipboard(clipboardText);
+                if (sClipboardWriteAllowed) mSession.onCopyTextToClipboard(clipboardText);
             }
         }
 

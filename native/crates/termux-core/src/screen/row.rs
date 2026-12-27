@@ -666,7 +666,8 @@ impl TerminalRow {
                 // actually remove characters. Due to the check at the
                 // beginning of this method we know that we are not
                 // overwriting a wide char.
-                let next_len = 1;
+                // The whole cell goes, with its combining marks.
+                let next_len = self.scan_cell_end(new_next_column_index) - new_next_column_index;
                 self.text.copy_within(
                     new_next_column_index + next_len..self.space_used,
                     new_next_column_index,

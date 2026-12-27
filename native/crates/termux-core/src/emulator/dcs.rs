@@ -61,7 +61,7 @@ impl TerminalEmulator {
             } else if dcs.starts_with("+q") {
                 // Request Termcap/Terminfo String.
                 for part in dcs[2..].split(';') {
-                    if part.len() % 2 == 0 {
+                    if part.is_ascii() && part.len() % 2 == 0 {
                         let mut trans = String::new();
                         let mut valid = true;
                         for i in (0..part.len()).step_by(2) {

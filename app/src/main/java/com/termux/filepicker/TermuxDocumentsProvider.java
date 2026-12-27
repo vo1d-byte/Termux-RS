@@ -150,7 +150,10 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
 
     @Override
     public boolean isChildDocument(String parentDocumentId, String documentId) {
-        return documentId.startsWith(parentDocumentId);
+        // A ".." component could leave the directory that the other app was given
+        if (Arrays.asList(documentId.split("/")).contains("..")) return false;
+        String prefix = parentDocumentId.endsWith("/") ? parentDocumentId : parentDocumentId + "/";
+        return documentId.equals(parentDocumentId) || documentId.startsWith(prefix);
     }
 
     /**

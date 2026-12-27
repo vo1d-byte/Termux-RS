@@ -134,4 +134,5 @@
     <string name="termux_widget_preferences_summary">تفضيلات تطبيق Termux:Widget</string>
     <string name="about_preference_title">حول التطبيق</string>
     <string name="donate_preference_title">تبرّع</string>
+    <string name="title_confirm_open_url">فتح الرابط المشترك بواسطة termux-url-opener؟</string>
 </resources>

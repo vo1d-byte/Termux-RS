@@ -257,6 +257,7 @@ impl Property<'_> {
             | "ctrl-space-workaround"
             | "disable-file-share-receiver"
             | "disable-file-view-receiver"
+            | "disable-terminal-clipboard-write"
             | "disable-hardware-keyboard-shortcuts"
             | "disable-terminal-session-change-toast"
             | "enforce-char-based-input"

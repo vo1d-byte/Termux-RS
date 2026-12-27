@@ -58,3 +58,17 @@ mod tests {
         assert_eq!(missing.len(), 3);
     }
 }
+
+#[cfg(test)]
+mod clipboard_setting {
+    #[test]
+    fn clipboard_write_is_allowed_by_default() {
+        let read = |value: Option<&str>| {
+            let value = value.map(str::to_owned);
+            let key = "disable-terminal-clipboard-write".to_owned();
+            super::interpret(key, value.clone(), value, "/home".to_owned()).unwrap()
+        };
+        assert_eq!(read(None), ["boolean", "false"]);
+        assert_eq!(read(Some("true")), ["boolean", "true"]);
+    }
+}
