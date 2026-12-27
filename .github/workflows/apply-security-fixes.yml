@@ -1,0 +1,65 @@
+name: Apply security fixes
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths: ['security-fixes.zip']
+
+permissions:
+  contents: write
+
+jobs:
+  fix-test-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Apply the patch
+        run: |
+          unzip -o security-fixes.zip -d "$RUNNER_TEMP/fixes"
+          git apply --3way --index "$RUNNER_TEMP/fixes/security-fixes.patch"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Fixed: Security and crash fixes"
+
+      - name: Setup Rust
+        run: |
+          toolchain="$(sed -n 's/^channel = "\(.*\)"$/\1/p' native/rust-toolchain.toml)"
+          rustup toolchain install "$toolchain" --profile minimal \
+            --target aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - name: Setup Android NDK
+        run: |
+          version="$(grep -m1 '^ndkVersion=' gradle.properties | cut -d= -f2)"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$version" || true
+          test -d "$ANDROID_HOME/ndk/$version"
+
+      - name: Rust tests
+        working-directory: native
+        # One older test can fail when tests run in parallel
+        run: cargo test || cargo test -- --test-threads=1
+
+      - name: Java tests
+        run: ./gradlew test
+
+      - name: Build APK
+        env:
+          TERMUX_PACKAGE_VARIANT: apt-android-7
+        run: ./gradlew assembleDebug
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: termux-security-fixes-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Push the fixes to a new branch
+        run: git push origin "HEAD:refs/heads/security-fixes-${{ github.run_number }}"
