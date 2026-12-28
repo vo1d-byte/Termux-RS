@@ -561,7 +561,9 @@ mod tests {
     #[test]
     fn the_child_inherits_no_other_files() {
         let _open = File::open("/dev/null").unwrap();
-        let (_, stdout, _) = run("ls /proc/$$/fd | tr '\\n' ' '", None);
+        // No pipeline: while the shell builds one, it holds descriptors of its own.
+        // The second command keeps the shell from turning into `ls`.
+        let (_, stdout, _) = run("ls /proc/$$/fd; true", None);
         let fds: Vec<i32> = stdout
             .split_whitespace()
             .filter_map(|fd| fd.parse().ok())
