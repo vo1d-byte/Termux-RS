@@ -6,6 +6,7 @@
 //! truecolor/dim/inverse, and Sixel tile geometry on Linux hosts.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 use termux_core::emulator::{
     TerminalEmulator, TERMINAL_CURSOR_STYLE_BAR, TERMINAL_CURSOR_STYLE_BLOCK,
@@ -65,7 +66,45 @@ pub struct CapturedScreen {
     pub visible_rows: Vec<Option<CapturedRow>>,
 }
 
+/// What a [`CapturedScreen`] looks like, to tell whether drawing it again would
+/// change anything. The generation of a row changes with every write to it and is
+/// never used for another row.
+#[derive(Debug, PartialEq)]
+pub struct ScreenSignature {
+    size: (usize, usize),
+    /// Column, row and style, or `None` if the cursor is not visible.
+    cursor: Option<(i32, i32, i32)>,
+    reverse_video: bool,
+    /// Rows in total and in the history, for the scroll bar.
+    active_rows: (usize, usize),
+    top_row: i32,
+    palette: [i32; text_style::NUM_INDEXED_COLORS as usize],
+    bitmaps_generation: u64,
+    row_generations: Vec<Option<u64>>,
+}
+
 impl CapturedScreen {
+    pub fn signature(&self) -> ScreenSignature {
+        ScreenSignature {
+            size: (self.columns, self.rows),
+            cursor: self.cursor_visible.then_some((
+                self.cursor_col,
+                self.cursor_row,
+                self.cursor_style,
+            )),
+            reverse_video: self.reverse_video,
+            active_rows: (self.active_rows, self.active_transcript_rows),
+            top_row: self.top_row,
+            palette: self.palette,
+            bitmaps_generation: self.bitmaps_generation,
+            row_generations: self
+                .visible_rows
+                .iter()
+                .map(|row| row.as_ref().map(|row| row.generation))
+                .collect(),
+        }
+    }
+
     /// Copies the currently visible rows and any uncached Sixel/iTerm2 images
     /// from `emu` while the caller holds the emulator mutex.
     pub fn capture_from_emulator(
@@ -171,7 +210,7 @@ pub struct FrameBuilder {
     pub bg_quads: Vec<QuadInstance>,
     pub sixel_draws: Vec<SixelDraw>,
     pub glyph_instances: Vec<GlyphInstance>,
-    bidi_cache: HashMap<(u64, usize), Option<BidiLayout>>,
+    bidi_cache: HashMap<(u64, usize), Option<Arc<BidiLayout>>>,
     bidi_order: VecDeque<(u64, usize)>,
 }
 
@@ -301,7 +340,7 @@ impl FrameBuilder {
             };
 
             let bidi_layout = if view.bidi_enabled && row.may_contain_bidi {
-                self.get_or_compute_bidi(row, columns).cloned()
+                self.get_or_compute_bidi(row, columns)
             } else {
                 None
             };
@@ -373,12 +412,18 @@ impl FrameBuilder {
         }
     }
 
-    fn get_or_compute_bidi(&mut self, row: &CapturedRow, columns: usize) -> Option<&BidiLayout> {
+    fn get_or_compute_bidi(
+        &mut self,
+        row: &CapturedRow,
+        columns: usize,
+    ) -> Option<Arc<BidiLayout>> {
         let key = (row.generation, columns);
-        if row.generation != 0 && self.bidi_cache.contains_key(&key) {
-            return self.bidi_cache[&key].as_ref();
+        if row.generation != 0 {
+            if let Some(cached) = self.bidi_cache.get(&key) {
+                return cached.clone();
+            }
         }
-        let computed = BidiLayout::compute(&row.text, &row.styles, columns);
+        let computed = BidiLayout::compute(&row.text, &row.styles, columns).map(Arc::new);
         let is_new = !self.bidi_cache.contains_key(&key);
         if is_new && self.bidi_cache.len() >= MAX_BIDI_CACHE_ENTRIES {
             if let Some(oldest) = self.bidi_order.pop_front() {
@@ -388,8 +433,8 @@ impl FrameBuilder {
         if is_new {
             self.bidi_order.push_back(key);
         }
-        self.bidi_cache.insert(key, computed);
-        self.bidi_cache.get(&key).and_then(|v| v.as_ref())
+        self.bidi_cache.insert(key, computed.clone());
+        computed
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -962,7 +1007,9 @@ fn emit_shaped_run(
     baseline: f32,
 ) {
     let last = run.cells.len() - 1;
-    for (index, (cell, color)) in run.cells.iter().zip(cell_colors).enumerate() {
+    for overlaps in shaped.overlaps.chunk_by(|a, b| a.0 == b.0) {
+        let index = overlaps[0].0;
+        let (cell, color) = (&run.cells[index], &cell_colors[index]);
         let from = shaped.cell_edges[index + 1].min(shaped.cell_edges[index]);
         let advance = (shaped.cell_edges[index + 1] - shaped.cell_edges[index]).abs();
         if cell.bitmap || color.invisible || advance < 0.01 {
@@ -974,10 +1021,8 @@ fn emit_shaped_run(
         let clip_left = if index == last { f32::MIN } else { from };
         let clip_right = if index == 0 { f32::MAX } else { from + advance };
 
-        for sg in &shaped.glyphs {
-            if sg.entry.width == 0 || sg.entry.height == 0 {
-                continue;
-            }
+        for &(_, glyph_index) in overlaps {
+            let sg = &shaped.glyphs[glyph_index];
             let glyph_left = sg.x_pos + sg.entry.bearing_x;
             let glyph_w = sg.entry.width as f32;
             let part_left = glyph_left.max(clip_left);
@@ -1072,6 +1117,52 @@ mod tests {
     use termux_core::emulator::{BufferedOutput, NoopClient, TerminalEmulator};
 
     #[test]
+    fn signature_changes_with_everything_that_is_visible() {
+        let mut emu = TerminalEmulator::new(
+            Box::new(BufferedOutput::default()),
+            10,
+            4,
+            10,
+            20,
+            Some(100),
+            Box::new(NoopClient),
+        );
+        let sixel_cache = SixelTextureCache::new();
+        let signature = |emu: &TerminalEmulator, top_row| {
+            CapturedScreen::capture_from_emulator(emu, top_row, &sixel_cache).signature()
+        };
+        emu.append(b"1\r\n2\r\n3\r\n4\r\n5");
+        let mut last = signature(&emu, 0);
+        assert_eq!(last, signature(&emu, 0));
+        assert_ne!(last, signature(&emu, -1), "scrolled");
+
+        for change in [
+            "a",                        // text
+            "\x1b[H",                   // cursor position
+            "\x1b[4 q",                 // cursor style
+            "\x1b[?5h",                 // reverse video
+            "\x1b]4;1;#123456\x07",     // palette
+            "\x1b[1;1;1;3;7$r",         // attributes of written cells
+            "\x1b[2;1H\x1b[K",          // erased row
+            "\x1b[S",                   // scrolled text
+            "\x1bPq#0;2;9;9;9~~\x1b\\", // image
+            "\x1b[?1049h",              // alternate screen
+            "\x1b[?25l",                // hidden cursor
+        ] {
+            emu.append(change.as_bytes());
+            let next = signature(&emu, 0);
+            assert_ne!(last, next, "{change:?}");
+            last = next;
+        }
+
+        // Neither visible nor a change.
+        emu.append(b"\x1b[3;3H\x1b[31m\x1b]0;title\x07");
+        assert_eq!(last, signature(&emu, 0));
+        emu.resize(12, 4, 10, 20);
+        assert_ne!(last, signature(&emu, 0));
+    }
+
+    #[test]
     fn builds_gpu_batches_for_ascii_arabic_and_cursor() {
         let mut emu = TerminalEmulator::new(
             Box::new(BufferedOutput::default()),
@@ -1136,11 +1227,11 @@ mod tests {
             fake_bold: false,
             fake_italic: false,
         };
-        let shaped = ShapedRun {
-            glyphs: vec![glyph(1, 0.0, 5), glyph(0, 4.0, 16)],
-            total_advance: 20.0,
-            cell_edges: vec![20.0, 5.0, 0.0],
-        };
+        let shaped = ShapedRun::new(
+            vec![glyph(1, 0.0, 5), glyph(0, 4.0, 16)],
+            20.0,
+            vec![20.0, 5.0, 0.0],
+        );
         let palette = [0; text_style::NUM_INDEXED_COLORS as usize];
         let mut colors = [resolve_cell_colors(text_style::NORMAL, &palette, false); 2];
         colors[0].fore_rgba = [1.0; 4];
@@ -1158,5 +1249,49 @@ mod tests {
         );
         assert_eq!(out[0].uv_rect, [0.5 / 16.0, 0.0, 0.5 * 15.0 / 16.0, 0.5]);
         assert_eq!(out[2].uv_rect, [0.0, 0.0, 0.5 / 16.0, 0.5]);
+    }
+
+    /// Only looking at the cells that a glyph reaches must not lose any part of it.
+    #[test]
+    fn overlaps_have_all_visible_parts() {
+        let mut fonts = FontCatalog::new(None, 20.0);
+        let mut atlas = GlyphAtlas::new();
+        let mut shaper = RowShaper::new();
+        let palette = [0; text_style::NUM_INDEXED_COLORS as usize];
+        let texts = [
+            "مرحبا بالعالم",
+            "سَلَامٌ",
+            "لا لإ فلا الله",
+            "שלום עִבְרִית",
+            "ـــپژوهش😀لا",
+        ];
+        for (generation, text) in (1..).zip(texts) {
+            let text: Vec<char> = text.chars().collect();
+            let styles = vec![text_style::NORMAL; text.len()];
+            let layout = BidiLayout::compute(&text, &styles, text.len()).expect("bidi");
+            for (index, run) in layout.runs().iter().enumerate() {
+                if !run.is_rtl() {
+                    continue;
+                }
+                let mut shaped = shaper
+                    .shape_run(&mut fonts, &mut atlas, generation, index, &text, run, 0)
+                    .clone();
+                let colors =
+                    vec![resolve_cell_colors(text_style::NORMAL, &palette, false); run.cells.len()];
+                let mut actual = Vec::new();
+                emit_shaped_run(&mut actual, &shaped, run, &colors, 10.0, 20.0);
+
+                let count = shaped.overlaps.len();
+                shaped.overlaps = (0..run.cells.len())
+                    .flat_map(|cell| (0..shaped.glyphs.len()).map(move |glyph| (cell, glyph)))
+                    .collect();
+                let mut expected = Vec::new();
+                emit_shaped_run(&mut expected, &shaped, run, &colors, 10.0, 20.0);
+                // Empty glyphs have no visible part, which `emit_shaped_run` relies on.
+                expected.retain(|part| part.dst_rect[3] > 0.0);
+                assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+                assert!(count <= 4 * shaped.glyphs.len() + run.cells.len());
+            }
+        }
     }
 }

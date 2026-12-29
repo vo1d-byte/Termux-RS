@@ -50,6 +50,7 @@ Status: accepted (2026-12-26)
   than the cost of a JNI call.
 - Methods that take a `Bundle`, a `URL`, a generic type or the logger.
 - `WcWidth`: called for every character, so a JNI call costs more than its work.
+  Since ADR-021 its tables come from Rust.
 
 ## ADR-008: Settings are interpreted in Rust, stored by Android
 Status: accepted (2026-12-26)
@@ -281,3 +282,66 @@ change, or if only the time of the directory changed.
 
 Known and left as in the original: moving a directory to another file system copies
 the targets of its links, and `createSymlinkFile()` deletes the destination first.
+
+## ADR-021: No second copy of logic in Java, no hidden API for what the kernel tells
+Status: accepted (2026-12-28)
+Context: the owner asked for everything except the user interface in Rust. A review
+of the remaining Java found the tables of `WcWidth`, the color scheme and the URL
+search written in both languages, the latter as a fallback against ADR-006. SELinux
+contexts and user names were read through reflection on hidden classes of Android.
+Decision: Java asks Rust for all of these.
+- `WcWidth` copies the widths of all code points once (272 KB) and looks them up.
+  The Rust tables are now the source, so the scripts that generated them are gone.
+- `TerminalColorScheme.updateWith()` throws an `IllegalArgumentException` for a
+  color with an index that does not exist (`color300`), no longer an
+  `ArrayIndexOutOfBoundsException`.
+- `identity` reads `/proc/<pid>/attr/current` and the attribute `security.selinux`,
+  and calls `getpwuid_r()`, like Android itself. `SystemIdentityParityTest` compares
+  them with the hidden API. It was not run on a device yet.
+- `termux_paths` has the rules for `$PREFIX` and `~/`, which were regular expressions.
+- `TerminalColors::parse` panicked for `rgb:x`, which any program can send with OSC 4,
+  10 or 11, and so ended the app. Java returned "no color", as Rust does now.
+- `find-urls-rs` was recorded from `TermuxUrlUtils.findUrls()`, now
+  `FindUrlsReference` in `reference/`. Its `rust-anything.json` still names the old
+  place and has to be changed before it is recorded again.
+
+What stays in Java besides the user interface: components that Android starts by
+name, calls to its API (packages, permissions, intents, preferences, notifications),
+the objects of the public API with their one line texts (ADR-009, ADR-011), and the
+exceptions of ADR-007. Moving these would only add JNI calls back into Java.
+
+## ADR-022: The reader thread shares the emulator while it parses
+Status: accepted (2026-12-28)
+Context: the reader thread locked the emulator for up to 256 KB of output. Drawing
+and touches waited for all of it, several milliseconds with much output. Unlocking
+in between is not enough, since the reader locks again before a waiting thread is
+awake.
+Decision: it parses 8 KB at a time, and `FairMutex` lets a waiting thread go first.
+- Synchronized output (mode 2026) is still parsed without a break, up to the end of
+  what was read.
+- A frame can show output of a program that does not use this mode up to the end of
+  any part. Before, it could end after any read, so programs see no new behaviour.
+- The render thread leaves out a frame that looks like the one it shows. It relies on
+  the generation of a row, which every write to the row has to change.
+
+## ADR-023: Reading the PTY and parsing run on two threads
+Status: accepted (2026-12-29)
+Context: a program had to wait for the parser whenever the buffer of the PTY was
+full, because one thread did both. That halved the speed of colored text.
+Decision: the reader only fills the queue of 64 KB that already existed for sessions
+without an emulator, and a parser thread empties it.
+- The order of the output needs two locks, `read_lock` and `feed_lock`. Whoever wants
+  to read the PTY itself (`flush_attached`) takes both, in this order.
+- The parser thread alone keeps the time limit of synchronized output.
+- A key press takes one more change of threads until its echo is drawn, less than
+  0.1 ms on a computer.
+
+## ADR-024: Shaped rows are cached, finished frames are not
+Status: accepted (2026-12-29)
+Context: a frame of Arabic took five to seven times as long as one of English, although
+all its rows were in the cache: every cell looked at every glyph of its run.
+Decision: `ShapedRun` knows which glyphs reach into which cells, and the cache has room
+for the runs of a whole screen of mixed text. Plans of HarfBuzz are kept for each font.
+Rejected: keeping the draw instances of unchanged rows. A cached frame of Arabic now
+costs about as much as one of English, less than 0.1 ms on a computer, and the cursor,
+the selection and the colors would all have to be part of the key.
